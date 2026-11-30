@@ -123,6 +123,20 @@ def _zig_cc_toolchain_config_impl(ctx):
         ],
     )
 
+    # `zig c++` compiles a .c file as C, but with libc++'s headers first. On
+    # musl, those include <features.h>, which defines feature macros like
+    # _XOPEN_SOURCE before the C file can.
+    c_without_libcxx_headers = feature(
+        name = "c_without_libcxx_headers",
+        enabled = True,
+        flag_sets = [
+            flag_set(
+                actions = [ACTION_NAMES.c_compile],
+                flag_groups = [flag_group(flags = ["-nostdinc++"])],
+            ),
+        ],
+    )
+
     link_flag_sets = []
 
     if ctx.attr.linkopts:
@@ -210,6 +224,7 @@ def _zig_cc_toolchain_config_impl(ctx):
 
     features = [
         compile_and_link_flags,
+        c_without_libcxx_headers,
         default_linker_flags,
         supports_dynamic_linker,
         strip_debug_symbols_feature,
