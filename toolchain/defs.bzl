@@ -224,6 +224,8 @@ def _zig_repository_impl(repository_ctx):
         _TARGET_MCPU[exec_platform][0],
         "-mcpu={}".format(_TARGET_MCPU[exec_platform][1]),
         "-fstrip",
+        "-z",
+        "norelro",
         "-OReleaseSafe",
         "zig-wrapper.zig",
     ]
