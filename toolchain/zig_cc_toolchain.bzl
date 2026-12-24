@@ -43,6 +43,10 @@ rest_compile_actions = [
 def _compilation_mode_features(ctx):
     actions = all_link_actions + compile_and_link_actions + rest_compile_actions
 
+    # zig cc emits DWARF unless told otherwise, Apple clang only with -g:
+    # macOS targets get none outside dbg, as with Apple clang.
+    no_debug_info = ["-g0"] if "-macos" in ctx.attr.target else []
+
     dbg_feature = feature(
         name = "dbg",
         flag_sets = [
@@ -69,7 +73,7 @@ def _compilation_mode_features(ctx):
                 actions = actions,
                 flag_groups = [
                     flag_group(
-                        flags = ["-O2", "-DNDEBUG"],
+                        flags = ["-O2", "-DNDEBUG"] + no_debug_info,
                     ),
                 ],
             ),
@@ -85,7 +89,7 @@ def _compilation_mode_features(ctx):
                 flag_groups = [
                     flag_group(
                         # -fno-sanitize=undefined: see the dbg feature above.
-                        flags = ["-fno-lto", "-fsanitize-undefined-strip-path-components=-1", "-fno-sanitize=undefined"],
+                        flags = ["-fno-lto", "-fsanitize-undefined-strip-path-components=-1", "-fno-sanitize=undefined"] + no_debug_info,
                     ),
                 ],
             ),
