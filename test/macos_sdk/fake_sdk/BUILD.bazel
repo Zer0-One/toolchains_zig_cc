@@ -1,0 +1,17 @@
+# Copyright 2026 toolchains_zig_cc contributors
+# Licensed under the MIT License
+
+# A stand-in for a macOS SDK, laid out like one: a header in usr/include and a
+# library stub in usr/lib. MODULE.bazel hands it to the toolchains.macos_sdk tag.
+
+filegroup(
+    name = "usr_include",
+    srcs = glob(["usr/include/**"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "usr_lib",
+    srcs = glob(["usr/lib/**"]),
+    visibility = ["//visibility:public"],
+)
