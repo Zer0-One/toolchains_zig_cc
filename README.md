@@ -292,6 +292,22 @@ them.
 
 <!-- TODO: document other interesting features. -->
 
+### Use case: parse C against a target's headers
+
+Tools that parse C rather than compile it, such as [bindgen][bindgen], need
+the headers `zig cc` compiles against, not the host's `/usr/include`.
+`@zig_sdk` exposes them as filegroups:
+
+- `@zig_sdk//:lib_include`: clang's builtin headers (`stddef.h`, `stdarg.h`...),
+  as bundled with Zig, under `lib/include`.
+- `@zig_sdk//:<target>_includes`, e.g. `@zig_sdk//:x86_64-linux-gnu.2.28_includes`:
+  the headers `zig cc` puts on the include path for `<target>`, for every
+  target listed by `bazel query 'filter("_includes$", @zig_sdk//:*)'`.
+
+For macOS targets, these are Zig's own partial Darwin headers, not the macOS
+SDK's. Zig's glibc headers are not versioned: the `_includes` of the
+`gnu.<version>` variants of an architecture have the same contents.
+
 ### Use case: zig-cc for targets for multiple libc variants
 
 When some targets need to be build with different libcs (either different
@@ -531,3 +547,4 @@ On a more practical note:
 [pr-83]: https://github.com/uber/hermetic_cc_toolchain/issues/83
 [pr-10]: https://github.com/uber/hermetic_cc_toolchain/issues/10
 [examples]: https://github.com/Zer0-One/toolchains_zig_cc/tree/master/examples
+[bindgen]: https://github.com/rust-lang/rust-bindgen

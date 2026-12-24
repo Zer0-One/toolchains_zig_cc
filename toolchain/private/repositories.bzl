@@ -1,5 +1,5 @@
 load("@toolchains_zig_cc//toolchain:utils.bzl", "quote")
-load("@toolchains_zig_cc//toolchain/private:defs.bzl", "transform_arch_name", "transform_os_name")
+load("@toolchains_zig_cc//toolchain/private:defs.bzl", "target_structs", "transform_arch_name", "transform_os_name")
 
 def _define_zig_toolchains(repository_ctx, configs, package = ""):
     extra_exec_compatible_with = "[" + " ".join([quote(str(setting)) + "," for setting in repository_ctx.attr.extra_exec_compatible_with]) + "]"
@@ -52,7 +52,24 @@ alias(
     name = "zig",
     actual = "@zig_config//:zig",
 )
-"""
+
+# Headers for tools that parse C against a target's headers, such as bindgen.
+
+# Clang's builtin headers (stddef.h, stdarg.h...), as bundled with Zig.
+alias(
+    name = "lib_include",
+    actual = "@zig_config//:lib/include",
+)
+
+# The headers zig cc puts on the include path for a target.
+[
+    alias(
+        name = target + "_includes",
+        actual = "@zig_config//:" + target + "_includes",
+    )
+    for target in {targets}
+]
+""".format(targets = repr([t.zigtarget for t in target_structs()]))
 
     repository_ctx.file(
         "BUILD.bazel",
