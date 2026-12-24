@@ -285,6 +285,12 @@ fn parseArgs(
         }
     }
 
+    // Workaround for gaps in zig 0.17.1's Mach-O linker, which rejects some
+    // ld64 flags and crashes on -bundle. For macOS targets only: other targets
+    // keep their arguments untouched.
+    if (run_mode == RunMode.cc and isMacosTarget(run_mode.cc))
+        args = try filterMachOLinkerArgs(arena, args.items);
+
     // Workaround for https://github.com/ziglang/zig/issues/23287: zig 0.14.0
     // lld does not handle the colon-link syntax (-l :filename or -l:filename).
     // Resolve such flags to full paths by searching the -L directories.
@@ -303,6 +309,111 @@ fn parseArgs(
     }
 
     return ParseResults{ .exec = .{ .args = args, .env = env } };
+}
+
+fn isMacosTarget(triple: []const u8) bool {
+    var it = mem.splitScalar(u8, triple, '-');
+    _ = it.next();
+    const os = it.next() orelse return false;
+    return mem.eql(u8, os, "macos");
+}
+
+// ld64 flags that Zig's Mach-O linker rejects ("unsupported linker arg"),
+// although dropping them changes nothing it needs (for other ld64 flags it
+// rejects, see https://codeberg.org/ziglang/zig/issues/30967):
+// * -export_dynamic: Zig has no equivalent on Mach-O
+//   (https://github.com/ziglang/zig/issues/17554), but puts an executable's
+//   globals in its export trie anyway, so they stay visible to the modules it
+//   dlopens. Only those it keeps, though: with zig 0.17.1, an -O0 link keeps a
+//   global nothing in the executable references, an -O2 link garbage-collects
+//   it, which ld64's -export_dynamic would keep. Whoever passes
+//   -export_dynamic must mark what it exports __attribute__((used));
+//   --no-gc-sections would keep everything, at a large cost in size.
+// * -bind_at_load: obsolete, libtool still passes it to C++ program links
+//   when MACOSX_DEPLOYMENT_TARGET is unset or older than 10.4.
+// * -single_module: obsolete, ld64 ignores it, libtool passes it to
+//   -dynamiclib links when its configure check finds the linker accepts it.
+const dropped_linker_args = std.StaticStringMap(void).initComptime(.{
+    .{"-export_dynamic"},
+    .{"-bind_at_load"},
+    .{"-single_module"},
+});
+
+// -oso_prefix <dir> only shortens the object paths of the debug map (rules_rust
+// passes it to macOS links by default), so it and its value are dropped too.
+const dropped_linker_arg_with_value = "-oso_prefix";
+
+// The driver flags clang forwards to ld64 as the dropped linker args above.
+// Zig accepts them but warns that they are unused.
+const dropped_driver_args = std.StaticStringMap(void).initComptime(.{
+    .{"-bind_at_load"},
+    .{"-single_module"},
+});
+
+// Drops what Zig's Mach-O linker rejects, in each of the spellings that reach
+// it: -Wl, lists (only the dropped flags leave the list), -Xlinker pairs and
+// driver flags. Also rewrites the driver flag -bundle to -dynamiclib: Zig
+// doesn't support -bundle (https://github.com/ziglang/zig/issues/15868), and
+// zig 0.17.1 crashes on the driver flag, while a -dynamiclib with the same
+// -undefined dynamic_lookup loads and binds to its host just the same.
+// libtool links loadable modules with the driver flag. -Wl,-bundle,
+// -Xlinker -bundle and -bundle_loader are not rewritten: Zig rejects these
+// linker spellings with an error, and ignores the -bundle_loader driver flag.
+fn filterMachOLinkerArgs(
+    arena: mem.Allocator,
+    in: []const []const u8,
+) error{OutOfMemory}!ArrayList([]const u8) {
+    var out: ArrayList([]const u8) = .empty;
+    // Set after -oso_prefix: its value is the next linker arg, in the same
+    // -Wl, list or in the next -Wl, or -Xlinker. Any other arg in between
+    // clears it, so it never eats a later linker arg.
+    var drop_value = false;
+
+    var i: usize = 0;
+    while (i < in.len) : (i += 1) {
+        const arg = in[i];
+        if (mem.eql(u8, arg, "-bundle")) {
+            drop_value = false;
+            try out.append(arena, "-dynamiclib");
+        } else if (dropped_driver_args.has(arg)) {
+            drop_value = false;
+        } else if (mem.eql(u8, arg, "-Xlinker") and i + 1 < in.len) {
+            i += 1;
+            const value = in[i];
+            if (drop_value) {
+                drop_value = false;
+            } else if (mem.eql(u8, value, dropped_linker_arg_with_value)) {
+                drop_value = true;
+            } else if (!dropped_linker_args.has(value)) {
+                try out.appendSlice(arena, &[_][]const u8{ arg, value });
+            }
+        } else if (mem.startsWith(u8, arg, "-Wl,")) {
+            var kept: ArrayList([]const u8) = .empty;
+            var dropped_any = false;
+            var it = mem.splitScalar(u8, arg["-Wl,".len..], ',');
+            while (it.next()) |value| {
+                if (drop_value) {
+                    drop_value = false;
+                } else if (mem.eql(u8, value, dropped_linker_arg_with_value)) {
+                    drop_value = true;
+                } else if (!dropped_linker_args.has(value)) {
+                    try kept.append(arena, value);
+                    continue;
+                }
+                dropped_any = true;
+            }
+            if (!dropped_any) {
+                try out.append(arena, arg);
+            } else if (kept.items.len > 0) {
+                const list = try mem.join(arena, ",", kept.items);
+                try out.append(arena, try std.fmt.allocPrint(arena, "-Wl,{s}", .{list}));
+            }
+        } else {
+            drop_value = false;
+            try out.append(arena, arg);
+        }
+    }
+    return out;
 }
 
 // Workaround for https://github.com/ziglang/zig/issues/23287: zig 0.14.0 lld
@@ -568,6 +679,79 @@ test "zig-wrapper:cache dir override" {
 
     try testing.expectEqualStrings(cache_dir, global_cache_dir);
     try testing.expectEqualStrings(CACHE_DIR, cache_dir);
+}
+
+test "zig-wrapper:Mach-O linker args" {
+    var gpa: std.heap.DebugAllocator(.{}) = .init;
+    const allocator = gpa.allocator();
+
+    const link_args = [_][:0]const u8{
+        "-bundle",
+        "-bind_at_load",
+        "-single_module",
+        "-Wl,-export_dynamic",
+        "-Wl,-oso_prefix,/x/,-dead_strip",
+        "-Wl,-rpath,@loader_path,-oso_prefix",
+        "-Wl,.",
+        "-Wl,-rpath,@loader_path,-export_dynamic,-dead_strip",
+        "-Wl,-headerpad_max_install_names,-single_module,-dead_strip,-bind_at_load,-x",
+        "-Wl,-oso_prefix",
+        "main.o",
+        "-Wl,-rpath,/x",
+        "-Xlinker",
+        "-bind_at_load",
+        "-Xlinker",
+        "-export_dynamic",
+        "-Xlinker",
+        "-single_module",
+        "-Xlinker",
+        "-oso_prefix",
+        "-Xlinker",
+        ".",
+        "-Xlinker",
+        "-dead_strip",
+        "-undefined",
+        "dynamic_lookup",
+    };
+    const tests = [_]struct {
+        target: []const u8,
+        want: []const []const u8,
+    }{
+        .{ .target = "aarch64-macos-none", .want = &[_][]const u8{
+            "-dynamiclib",
+            "-Wl,-dead_strip",
+            "-Wl,-rpath,@loader_path",
+            "-Wl,-rpath,@loader_path,-dead_strip",
+            "-Wl,-headerpad_max_install_names,-dead_strip,-x",
+            "main.o",
+            "-Wl,-rpath,/x",
+            "-Xlinker",
+            "-dead_strip",
+            "-undefined",
+            "dynamic_lookup",
+        } },
+        .{ .target = "x86_64-linux-gnu.2.34", .want = &link_args },
+    };
+
+    for (tests) |tt| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+
+        const arg0 = try std.fmt.allocPrintSentinel(allocator, "tools" ++ sep ++ "{s}" ++ sep ++ "c++" ++ EXE, .{tt.target}, 0);
+        var argv: ArrayList([:0]const u8) = .empty;
+        try argv.append(allocator, arg0);
+        try argv.appendSlice(allocator, &link_args);
+
+        var env = try testing.environ.createMap(allocator);
+        var argv_it = TestArgIterator{ .argv = argv.items };
+        const res = try parseArgs(allocator, testing.io, tmp.dir, &argv_it, &env);
+
+        // Between zig c++ -fno-sanitize=undefined and -target <triple>.
+        const got = res.exec.args.items[3 .. res.exec.args.items.len - 2];
+        try testing.expectEqual(tt.want.len, got.len);
+        for (tt.want, got) |want_arg, got_arg|
+            try testing.expectEqualStrings(want_arg, got_arg);
+    }
 }
 
 fn noExe(b: []const u8) []const u8 {
