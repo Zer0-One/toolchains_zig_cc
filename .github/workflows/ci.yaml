@@ -62,7 +62,7 @@ jobs:
       - run: tools/zig-utils
 
       # Test the Zig toolchain for Darwin on Darwin.
-      - run: bazelisk test --config=macos_toolchains --@rules_go//go/config:static --@rules_go//go/config:pure //test/c/...
+      - run: bazelisk test --config=macos_toolchains --@rules_go//go/config:static --@rules_go//go/config:pure //test/c/... //test/macos_sdk/...
         if: runner.os == 'macOS'
 
       # Windows problems:

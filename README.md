@@ -368,6 +368,98 @@ for the constraint is specified. The non libc aware linux toolchains are only
 compatible with this value to prevent accidental silent fallthrough to them.
 This is a guardrail.
 
+### Use case: macOS SDK
+
+Zig ships the headers of macOS's libc and the stubs (`.tbd` files) of
+`libSystem`, which is enough for portable C and C++ code. Code that
+includes other headers of the macOS SDK (e.g. `<CoreFoundation/CoreFoundation.h>`)
+or links other libraries or frameworks (e.g. `-liconv`, `-framework
+CoreFoundation`) needs the SDK itself. `toolchains_zig_cc` does
+not ship or download one: bring your own, typically as an `http_archive` of a
+`MacOSX.sdk` directory (from Xcode or the Command Line Tools) that you host
+yourself, and hand it to the macOS toolchains with the `toolchains.macos_sdk`
+tag. In `MODULE.bazel`:
+
+```starlark
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "macos_sdk",
+    build_file_content = """
+# Only the frameworks the build uses: some others hold symlink loops, which
+# glob() rejects.
+FRAMEWORKS = ["System/Library/Frameworks/{}.framework/**".format(f) for f in [
+    "CoreFoundation",
+]]
+
+filegroup(
+    name = "headers",
+    srcs = glob(["usr/include/**"] + FRAMEWORKS),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "libraries",
+    srcs = glob(["usr/lib/**"] + FRAMEWORKS),
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "...",
+    strip_prefix = "MacOSX.sdk",
+    urls = ["https://example.com/your/mirror/MacOSX.sdk.tar.xz"],
+)
+
+toolchains = use_extension("@toolchains_zig_cc//toolchain:ext.bzl", "toolchains")
+toolchains.macos_sdk(
+    root = "@macos_sdk//:headers",
+    compiler_files = ["@macos_sdk//:headers"],
+    copts = [
+        "-idirafter",
+        "{sdk}/usr/include",
+        "-iframework",
+        "{sdk}/System/Library/Frameworks",
+    ],
+    linker_files = ["@macos_sdk//:libraries"],
+    linkopts = [
+        "-L{sdk}/usr/lib",
+        "-F",
+        "{sdk}/System/Library/Frameworks",
+    ],
+)
+use_repo(toolchains, "zig_sdk")
+```
+
+The tag only changes the macOS toolchains (`darwin_amd64` and `darwin_arm64`);
+the other targets don't see the SDK. It has no effect unless those toolchains
+are used: register them (see [Use case: always compile with zig
+cc](#use-case-always-compile-with-zig-cc)) or pass them with
+`--extra_toolchains`. Its attributes:
+
+- `root`: any target in the SDK's top-level package. `{sdk}` in `copts` and
+  `linkopts` expands to that package's path from the execution root (e.g.
+  `external/+http_archive+macos_sdk`), so the flags don't depend on the
+  repository's canonical name.
+- `copts`: added to the C and C++ compile actions for a macOS target.
+  `linkopts`: added to its link actions. With the flags above, the SDK's
+  headers come after Zig's own (`-idirafter`), so Zig's libc headers, which
+  match its `libSystem` stubs, still win, and frameworks are searched as
+  system frameworks (`-iframework`), as with Apple clang. Pass `-F` and its
+  directory as two separate flags: Zig does not find frameworks with
+  `-F<dir>`.
+- `-L{sdk}/usr/lib` makes every library stub of the SDK linkable by name
+  (`-l<name>`), including libraries that a build may compile itself, such as
+  `libz`, `libxml2` or `libcurl`: depending on where the build puts its own
+  `-L` directories, `-lz` can pick the SDK's `libz.tbd` over the `libz` built
+  from source. To avoid that, point `-L` at a directory that holds only the
+  stubs the build links by name (e.g. only `libiconv.tbd`) instead of
+  `usr/lib`.
+- `compiler_files`, `linker_files`: inputs of the compile, resp. link,
+  actions for a macOS target, so that the SDK's files are staged with them
+  (e.g. in the sandbox). Every action stages all of them: the narrower the
+  globs, the cheaper each action.
+
+There can be at most one `toolchains.macos_sdk` tag, in the root module.
+
 ## Note: Naming
 
 Both Go and Bazel naming schemes are accepted. For convenience with
@@ -433,9 +525,9 @@ See [#83][pr-83] for more context.
 ### OSX: sysroot
 
 For non-trivial programs (and for all darwin/arm64 cgo programs) MacOS SDK may
-be necessary. Read [Jakub's comment][sysroot] about it. Support for OSX sysroot
-is currently not implemented, but patches implementing it will be accepted, as
-long as the OSX sysroot must come through an `http_archive`.
+be necessary. Read [Jakub's comment][sysroot] about it. `toolchains_zig_cc`
+does not provide one: bring your own, as described in [Use case: macOS
+SDK](#use-case-macos-sdk).
 
 In essence, OSX target support is not well tested with `toolchains_zig_cc`.
 Also see [#10][pr-10].

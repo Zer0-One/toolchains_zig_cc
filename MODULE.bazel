@@ -25,6 +25,27 @@ use_repo(
 toolchains = use_extension("//toolchain:ext.bzl", "toolchains", dev_dependency = True)
 use_repo(toolchains, "zig_sdk")
 
+# A stand-in macOS SDK for test/macos_sdk: one header in usr/include, one
+# library stub in usr/lib.
+local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
+
+local_repository(
+    name = "fake_macos_sdk",
+    dev_dependency = True,
+    path = "test/macos_sdk/fake_sdk",
+)
+
+toolchains.macos_sdk(
+    compiler_files = ["@fake_macos_sdk//:usr_include"],
+    copts = [
+        "-idirafter",
+        "{sdk}/usr/include",
+    ],
+    linker_files = ["@fake_macos_sdk//:usr_lib"],
+    linkopts = ["-L{sdk}/usr/lib"],
+    root = "@fake_macos_sdk//:usr_include",
+)
+
 # TODO: register all toolchains by:
 # `register_toolchains("@zig_sdk//...")`
 # when `toolchains_zig_cc` supports MacOS SDK

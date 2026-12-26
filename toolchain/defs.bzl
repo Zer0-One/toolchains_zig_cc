@@ -68,7 +68,8 @@ def toolchains(
         exec_platforms = {},
         extra_exec_compatible_with = [],
         extra_target_compatible_with = [],
-        extra_target_settings = []):
+        extra_target_settings = [],
+        macos_sdk = None):
     """
         Download zig toolchain and declare bazel toolchains.
         The platforms are not registered automatically, that should be done by
@@ -98,6 +99,7 @@ def toolchains(
         url_formats = url_formats,
         host_platform_sha256 = host_platform_sha256,
         host_platform_ext = host_platform_ext,
+        **_macos_sdk_attrs(macos_sdk)
     )
 
     private_repos = ["zig_config"]
@@ -112,6 +114,7 @@ def toolchains(
                 host_platform_ext = host_platform_ext,
                 exec_os = os,
                 exec_arch = arch,
+                **_macos_sdk_attrs(macos_sdk)
             )
             private_repos.append("zig_config-{}-{}".format(os, arch))
 
@@ -119,6 +122,16 @@ def toolchains(
         public = ["zig_sdk"],
         private = private_repos,
     )
+
+def _macos_sdk_attrs(macos_sdk):
+    if not macos_sdk:
+        return {}
+    return {
+        "macos_copts": macos_sdk.copts,
+        "macos_linkopts": macos_sdk.linkopts,
+        "macos_compiler_files": macos_sdk.compiler_files,
+        "macos_linker_files": macos_sdk.linker_files,
+    }
 
 def _zig_repository_impl(repository_ctx):
     exec_os = repository_ctx.attr.exec_os
@@ -175,6 +188,12 @@ def _zig_repository_impl(repository_ctx):
                 "{os}": quote(exec_os),
                 "{exec_os}": exec_os,
                 "{exec_cpu}": exec_arch,
+                "{macos_sdk}": repr({
+                    "copts": repository_ctx.attr.macos_copts,
+                    "linkopts": repository_ctx.attr.macos_linkopts,
+                    "compiler_files": repository_ctx.attr.macos_compiler_files,
+                    "linker_files": repository_ctx.attr.macos_linker_files,
+                }),
             },
         )
 
@@ -291,6 +310,10 @@ zig_repository = repository_rule(
         "host_platform_ext": attr.string_dict(),
         "exec_os": attr.string(default = "HOST"),
         "exec_arch": attr.string(default = "HOST"),
+        "macos_copts": attr.string_list(),
+        "macos_linkopts": attr.string_list(),
+        "macos_compiler_files": attr.string_list(),
+        "macos_linker_files": attr.string_list(),
     },
     environ = ["TOOLCHAINS_ZIG_CC_CACHE_PREFIX"],
     implementation = _zig_repository_impl,
@@ -300,7 +323,7 @@ def filegroup(name, **kwargs):
     native.filegroup(name = name, **kwargs)
     return ":" + name
 
-def declare_files(os):
+def declare_files(os, macos_sdk = {}):
     exe = ".exe" if os == "windows" else ""
 
     native.exports_files(["zig{}".format(exe)], visibility = ["//visibility:public"])
@@ -333,7 +356,7 @@ def declare_files(os):
                 ":zig",
                 ":{}_includes".format(target_config.zigtarget),
                 cxx_tool_label,
-            ],
+            ] + _macos_sdk_files(target_config, macos_sdk, "compiler_files"),
         )
 
         filegroup(
@@ -357,7 +380,7 @@ def declare_files(os):
                 "lib/c/**",
                 "lib/*.zig",
                 "lib/*.h",
-            ]),
+            ]) + _macos_sdk_files(target_config, macos_sdk, "linker_files"),
         )
 
         filegroup(
@@ -378,6 +401,11 @@ def declare_files(os):
             d = "lib/" + d
             if d not in lazy_filegroups:
                 lazy_filegroups[d] = filegroup(name = d, srcs = native.glob([d + "/**"]))
+
+def _macos_sdk_files(target_config, macos_sdk, kind):
+    if target_config.libc != "darwin":
+        return []
+    return macos_sdk.get(kind, [])
 
 def _flatten(iterable):
     result = []

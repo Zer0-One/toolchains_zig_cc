@@ -2,7 +2,7 @@ load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
 load("@toolchains_zig_cc//toolchain:zig_cc_toolchain.bzl", "zig_cc_toolchain_config")
 load(":defs.bzl", "target_structs", "zig_tool_path")
 
-def declare_cc_toolchains(os, zig_sdk_path):
+def declare_cc_toolchains(os, zig_sdk_path, macos_sdk = {}):
     exe = ".exe" if os == "windows" else ""
     for target_config in target_structs():
         gotarget = target_config.gotarget
@@ -31,6 +31,9 @@ def declare_cc_toolchains(os, zig_sdk_path):
         supports_dynamic_linker = target_config.supports_dynamic_linker
         copts = target_config.copts
         linkopts = target_config.linkopts
+        if target_config.libc == "darwin":
+            copts = copts + macos_sdk.get("copts", [])
+            linkopts = linkopts + macos_sdk.get("linkopts", [])
 
         # We can't pass a list of structs to a rule, so we use json encoding.
         artifact_name_patterns = getattr(target_config, "artifact_name_patterns", [])

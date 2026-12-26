@@ -11,10 +11,12 @@ package(
 )
 
 declare_files(
+    macos_sdk = {macos_sdk},
     os = {os},
 )
 
 declare_cc_toolchains(
+    macos_sdk = {macos_sdk},
     os = {os},
     zig_sdk_path = {zig_sdk_path},
 )
