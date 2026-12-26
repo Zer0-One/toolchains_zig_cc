@@ -416,6 +416,27 @@ SIGILL: illegal instruction
 This flag encourages program authors to fix the undefined behavior. There are
 [many ways][ubsan2] to find the undefined behavior.
 
+### macOS: differences from `ld64`
+
+Zig's Mach-O linker differs from Apple's `ld64`: it rejects some flags that
+`ld64` accepts, and crashes on `-bundle`. For macOS targets, the toolchain
+works around that before calling `zig`:
+
+- The driver flag `-bundle` becomes `-dynamiclib` (Zig doesn't support
+  `-bundle`, see [zig#15868][zig-15868]). The result is a dylib, which loads
+  with `dlopen` and binds to its host with `-undefined dynamic_lookup` like a
+  bundle does. `-Wl,-bundle`, `-Xlinker -bundle` and `-bundle_loader` are not
+  rewritten.
+- `-export_dynamic` is dropped (Zig has no equivalent on Mach-O, see
+  [zig#17554][zig-17554]). Zig exports an executable's globals anyway, but with
+  zig 0.17.1 an optimized link garbage-collects those that nothing in the
+  executable references. Mark the symbols that loaded modules use with
+  `__attribute__((used))`.
+- `-oso_prefix <dir>`, `-bind_at_load` and `-single_module` are dropped.
+
+These linker flags are dropped in each spelling that reaches the linker: `-Wl,`
+lists, `-Xlinker` pairs and driver flags.
+
 ## Known Issues In `toolchains_zig_cc`
 
 These are the things you may stumble into when using `toolchains_zig_cc`.
@@ -524,6 +545,8 @@ On a more practical note:
 [sysroot]: https://github.com/ziglang/zig/issues/10299#issuecomment-989153750
 [ubsan1]: https://github.com/ziglang/zig/issues/4830#issuecomment-605491606
 [ubsan2]: https://github.com/ziglang/zig/issues/5163
+[zig-15868]: https://github.com/ziglang/zig/issues/15868
+[zig-17554]: https://github.com/ziglang/zig/issues/17554
 [transitions]: https://docs.bazel.build/versions/main/skylark/config.html#user-defined-transitions
 [subset]: https://en.wikipedia.org/wiki/Subset
 [universal-headers]: https://github.com/ziglang/universal-headers
